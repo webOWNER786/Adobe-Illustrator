@@ -1,0 +1,600 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Vector Studio — Illustrator-like Web App</title>
+
+<!-- Paper.js (vector library) -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/paper.js/0.12.15/paper-full.min.js"></script>
+<!-- FileSaver for downloads -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+
+<style>
+  :root{
+    --bg:#f3f4f6; --panel:#ffffff; --muted:#6b7280; --accent:#1f6feb;
+  }
+  html,body{height:100%;margin:0;font-family:Inter,system-ui,Arial,sans-serif;background:var(--bg);}
+  .topbar{height:56px;background:var(--panel);display:flex;align-items:center;gap:12px;padding:8px 12px;border-bottom:1px solid #e6e9ef}
+  .logo{font-weight:700;font-size:18px}
+  .toolbar{display:flex;gap:6px}
+  .btn{background:#fff;border:1px solid #e6e9ef;padding:8px 10px;border-radius:8px;cursor:pointer}
+  .btn.active{background:linear-gradient(180deg,#eef6ff,#e3f0ff);border-color:#cfe6ff}
+  .controls{display:flex;gap:12px;align-items:center;margin-left:auto}
+  .panel{position:absolute;top:68px;left:12px;width:220px;background:var(--panel);padding:10px;border-radius:10px;border:1px solid #e6e9ef;box-shadow:0 6px 20px rgba(2,6,23,0.06)}
+  #canvasWrap{position:absolute;left:260px;right:12px;top:68px;bottom:12px;background:white;overflow:hidden;border-radius:6px;border:1px solid #e6e9ef}
+  canvas{width:100%;height:100%;display:block}
+  .panel h4{margin:6px 0 8px;font-size:13px}
+  label{font-size:12px;color:var(--muted);display:block;margin-bottom:6px}
+  input[type=color], input[type=range], select, input[type=text]{width:100%;margin-bottom:8px}
+  .layers{max-height:260px;overflow:auto;border-top:1px dashed #eef2ff;padding-top:8px}
+  .layer-item{display:flex;align-items:center;justify-content:space-between;padding:6px;border-radius:6px}
+  .small{font-size:12px;padding:6px 8px}
+  footer.note{position:fixed;right:12px;bottom:12px;background:var(--panel);padding:8px;border-radius:8px;border:1px solid #e6e9ef;font-size:12px}
+  .hint{font-size:12px;color:var(--muted)}
+  .tools-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
+  .result-list{margin-top:6px}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="logo">Vector Studio</div>
+
+  <div class="toolbar" role="toolbar" aria-label="Tools">
+    <button class="btn tool-btn active" data-tool="select">Select</button>
+    <button class="btn tool-btn" data-tool="pen">Pen</button>
+    <button class="btn tool-btn" data-tool="rect">Rect</button>
+    <button class="btn tool-btn" data-tool="ellipse">Ellipse</button>
+    <button class="btn tool-btn" data-tool="line">Line</button>
+    <button class="btn tool-btn" data-tool="text">Text</button>
+    <button class="btn" id="booleanUnion">Unite</button>
+    <button class="btn" id="booleanSubtract">Subtract</button>
+    <button class="btn" id="booleanIntersect">Intersect</button>
+    <button class="btn" id="groupBtn">Group</button>
+    <button class="btn" id="ungroupBtn">Ungroup</button>
+    <button class="btn" id="bringFront">Bring Front</button>
+    <button class="btn" id="sendBack">Send Back</button>
+  </div>
+
+  <div class="controls">
+    <label class="hint" style="margin-right:8px">Fill</label>
+    <input type="color" id="fillColor" value="#ffcc00" />
+    <label class="hint" style="margin-right:8px">Stroke</label>
+    <input type="color" id="strokeColor" value="#111111" />
+    <input type="range" id="strokeWidth" min="0" max="12" value="2" />
+    <button class="btn" id="undoBtn">Undo</button>
+    <button class="btn" id="redoBtn">Redo</button>
+    <button class="btn" id="exportSvg">Export SVG</button>
+    <button class="btn" id="exportPng">Export PNG</button>
+    <button class="btn" id="importSvgBtn">Import SVG</button>
+    <input type="file" id="importFile" accept=".svg" style="display:none" />
+  </div>
+</div>
+
+<div class="panel" id="leftPanel" aria-hidden="false">
+  <h4>Properties</h4>
+  <label>Mode</label>
+  <div id="currentTool" class="hint">Select</div>
+
+  <label>Opacity</label>
+  <input type="range" id="opacity" min="0" max="1" step="0.05" value="1" />
+
+  <label>Gradient (linear)</label>
+  <input type="text" id="gradA" placeholder="color stop A (#hex)" value="#ffcc00" />
+  <input type="text" id="gradB" placeholder="color stop B (#hex)" value="#ff6b6b" />
+  <button class="btn small" id="applyGradient">Apply Gradient</button>
+
+  <h4 style="margin-top:12px">Layers</h4>
+  <div><button class="btn small" id="newLayer">New Layer</button> <button class="btn small" id="deleteLayer">Delete Layer</button></div>
+  <div class="layers" id="layersList"></div>
+
+  <h4 style="margin-top:8px">Hints</h4>
+  <div class="hint">- Space + drag = Pan</div>
+  <div class="hint">- Mouse wheel = Zoom</div>
+  <div class="hint">- Double-click path node to edit</div>
+</div>
+
+<div id="canvasWrap">
+  <canvas id="myCanvas" resize></canvas>
+</div>
+
+<footer class="note">This is a large feature starter — extend it. Undo/redo uses action stack. Boolean ops use Paper.js unite/subtract/intersect.</footer>
+
+<script>
+/* =========================
+   Vector Studio - Single File
+   Uses Paper.js for vector math
+   ========================= */
+
+paper.install(window);
+window.onload = function() {
+  paper.setup('myCanvas');
+
+  // Global app state
+  const state = {
+    tool: 'select',
+    strokeColor: '#111111',
+    fillColor: '#ffcc00',
+    strokeWidth: 2,
+    opacity: 1,
+    layers: [],
+    activeLayer: null,
+    selectedItems: [],
+    undoStack: [],
+    redoStack: [],
+  };
+
+  // Helper: push undo state (store JSON)
+  function pushUndo() {
+    try {
+      const json = project.exportJSON({asString:true});
+      state.undoStack.push(json);
+      if (state.undoStack.length > 50) state.undoStack.shift();
+      // clear redo
+      state.redoStack = [];
+      updateUndoRedo();
+    } catch(e){ console.warn('undo push failed', e); }
+  }
+  function updateUndoRedo(){
+    document.getElementById('undoBtn').disabled = state.undoStack.length===0;
+    document.getElementById('redoBtn').disabled = state.redoStack.length===0;
+  }
+  function doUndo(){
+    if(!state.undoStack.length) return;
+    const current = project.exportJSON({asString:true});
+    state.redoStack.push(current);
+    const prev = state.undoStack.pop();
+    project.clear(); project.importJSON(prev);
+    view.update();
+    updateLayerList();
+    updateUndoRedo();
+  }
+  function doRedo(){
+    if(!state.redoStack.length) return;
+    const current = project.exportJSON({asString:true});
+    state.undoStack.push(current);
+    const next = state.redoStack.pop();
+    project.clear(); project.importJSON(next);
+    view.update();
+    updateLayerList();
+    updateUndoRedo();
+  }
+
+  // Layer management (wrap paper.Layer)
+  function createLayer(name){
+    const layer = new Layer();
+    layer.data.name = name || 'Layer ' + (state.layers.length+1);
+    state.layers.push(layer);
+    state.activeLayer = layer;
+    updateLayerList();
+    return layer;
+  }
+  function removeActiveLayer(){
+    if(!state.activeLayer) return;
+    const idx = state.layers.indexOf(state.activeLayer);
+    if(idx>=0){ state.activeLayer.remove(); state.layers.splice(idx,1); state.activeLayer = state.layers[state.layers.length-1] || null; updateLayerList(); pushUndo();}
+  }
+  function updateLayerList(){
+    const el = document.getElementById('layersList'); el.innerHTML = '';
+    state.layers.slice().reverse().forEach((layer, i) => {
+      const idx = state.layers.length - 1 - i;
+      const div = document.createElement('div'); div.className='layer-item';
+      const left = document.createElement('div'); left.innerHTML = `<strong>${escapeHtml(layer.data.name||'Layer')}</strong>`;
+      const right = document.createElement('div');
+      const visBtn = document.createElement('button'); visBtn.className='btn small'; visBtn.textContent = layer.visible ? '??' : '??';
+      visBtn.onclick = () => { layer.visible = !layer.visible; updateLayerList(); }
+      right.appendChild(visBtn);
+      const selBtn = document.createElement('button'); selBtn.className='btn small'; selBtn.textContent = (layer===state.activeLayer ? 'Active' : 'Set'); selBtn.onclick = ()=>{ state.activeLayer = layer; updateLayerList(); };
+      right.appendChild(selBtn);
+      div.appendChild(left); div.appendChild(right); el.appendChild(div);
+    });
+  }
+
+  // Initialize default layer
+  createLayer('Base');
+
+  // UI bindings
+  document.querySelectorAll('.tool-btn').forEach(b => {
+    b.addEventListener('click', ()=> {
+      document.querySelectorAll('.tool-btn').forEach(x=>x.classList.remove('active'));
+      b.classList.add('active');
+      state.tool = b.dataset.tool;
+      document.getElementById('currentTool').textContent = b.dataset.tool.charAt(0).toUpperCase()+b.dataset.tool.slice(1);
+    });
+  });
+
+  // fill/stroke controls
+  const fillColor = document.getElementById('fillColor'), strokeColor = document.getElementById('strokeColor'), strokeWidth = document.getElementById('strokeWidth'), opacity = document.getElementById('opacity');
+  fillColor.addEventListener('change', ()=> state.fillColor = fillColor.value);
+  strokeColor.addEventListener('change', ()=> state.strokeColor = strokeColor.value);
+  strokeWidth.addEventListener('input', ()=> state.strokeWidth = parseFloat(strokeWidth.value));
+  opacity.addEventListener('input', ()=> state.opacity = parseFloat(opacity.value));
+
+  // gradient
+  document.getElementById('applyGradient').addEventListener('click', ()=>{
+    const a = document.getElementById('gradA').value || '#ffffff', b = document.getElementById('gradB').value || '#000000';
+    state.selectedItems.forEach(item=>{
+      if(item && item.fillColor !== undefined){
+        const gradient = new Gradient([new GradientStop(a, 0), new GradientStop(b, 1)]);
+        item.fillColor = { gradient: gradient, origin: item.bounds.topLeft, destination: item.bounds.bottomRight };
+        item.opacity = state.opacity;
+      }
+    });
+    pushUndo();
+  });
+
+  // new/delete layer
+  document.getElementById('newLayer').addEventListener('click', ()=>{ createLayer('Layer ' + (state.layers.length+1)); pushUndo(); });
+  document.getElementById('deleteLayer').addEventListener('click', ()=>{ removeActiveLayer(); });
+
+  // undo/redo
+  document.getElementById('undoBtn').addEventListener('click', doUndo);
+  document.getElementById('redoBtn').addEventListener('click', doRedo);
+
+  // export/import
+  document.getElementById('exportSvg').addEventListener('click', ()=>{
+    const svg = project.exportSVG({asString:true});
+    const blob = new Blob([svg], {type: 'image/svg+xml'});
+    saveAs(blob, 'vector-studio-export.svg');
+  });
+  document.getElementById('exportPng').addEventListener('click', ()=>{
+    const svg = project.exportSVG({asString:true});
+    const image = new Image();
+    const svgBlob = new Blob([svg], {type: 'image/svg+xml;charset=utf-8'});
+    const url = URL.createObjectURL(svgBlob);
+    image.onload = ()=> {
+      const cvs = document.createElement('canvas');
+      cvs.width = image.width; cvs.height = image.height;
+      const ctx = cvs.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0,0,cvs.width,cvs.height);
+      ctx.drawImage(image,0,0);
+      cvs.toBlob(blob => { saveAs(blob, 'vector-studio.png'); URL.revokeObjectURL(url); });
+    };
+    image.src = url;
+  });
+
+  document.getElementById('importSvgBtn').addEventListener('click', ()=> document.getElementById('importFile').click());
+  document.getElementById('importFile').addEventListener('change', async (e)=>{
+    const f = e.target.files[0]; if(!f) return;
+    const txt = await f.text();
+    try{ project.importSVG(txt); updateLayerList(); pushUndo(); } catch(err){ alert('Import failed: '+err); }
+    e.target.value = '';
+  });
+
+  // Shape creation helper
+  function createShape(type, from, to){
+    let item;
+    if(type==='rect'){
+      item = new Path.Rectangle(from, to);
+    } else if(type==='ellipse'){
+      const center = from.add(to).divide(2);
+      const radius = new Size(Math.abs(to.x-from.x)/2, Math.abs(to.y-from.y)/2);
+      item = new Path.Ellipse({center:center, radius:radius});
+    } else if(type==='line'){
+      item = new Path.Line({from:from, to:to});
+    }
+    if(item){
+      item.fillColor = state.fillColor;
+      item.strokeColor = state.strokeColor;
+      item.strokeWidth = state.strokeWidth;
+      item.opacity = state.opacity;
+      state.activeLayer.addChild(item);
+      return item;
+    }
+  }
+
+  // Selection helpers
+  function clearSelection(){
+    state.selectedItems.forEach(it => it.selected = false);
+    state.selectedItems = [];
+  }
+  function selectItem(item, add=false){
+    if(!add) clearSelection();
+    if(item){
+      item.selected = true;
+      state.selectedItems.push(item);
+    }
+  }
+
+  // Tool: pen path (freehand + node create)
+  let tempPath = null;
+  let startPoint = null;
+  let dragItem = null;
+
+  // Tools: we'll implement using paper.Tool
+  const toolSelect = new Tool();
+  const toolPen = new Tool();
+  const toolRect = new Tool();
+  const toolEllipse = new Tool();
+  const toolLine = new Tool();
+  const toolText = new Tool();
+
+  // shared mouse tracking
+  let isSpaceDown = false;
+  window.addEventListener('keydown',(e)=>{ if(e.code==='Space') isSpaceDown=true; });
+  window.addEventListener('keyup',(e)=>{ if(e.code==='Space') isSpaceDown=false; });
+
+  // Zoom & Pan
+  const viewScaleStep = 1.12;
+  function zoomAt(point, scaleFactor){
+    const oldCenter = view.center;
+    const before = view.viewToProject(point);
+    view.zoom *= scaleFactor;
+    const after = view.viewToProject(point);
+    const delta = after.subtract(before);
+    view.center = view.center.add(delta);
+    view.update();
+  }
+  document.getElementById('myCanvas').addEventListener('wheel', (e)=>{
+    if (e.ctrlKey || e.metaKey) { e.preventDefault(); const delta = e.deltaY>0?1/viewScaleStep:viewScaleStep; zoomAt(new Point(e.offsetX, e.offsetY), delta); }
+  }, {passive:false});
+
+  // Pan with space + drag
+  let panning = false; let panStart=null;
+  document.getElementById('myCanvas').addEventListener('mousedown', (e)=>{
+    if(isSpaceDown){ panning=true; panStart = new Point(e.clientX, e.clientY); document.body.style.cursor='grabbing'; }
+  });
+  document.addEventListener('mouseup', ()=>{ if(panning){ panning=false; document.body.style.cursor='default'; }});
+  document.addEventListener('mousemove', (e)=>{ if(panning && panStart){ const delta = new Point(panStart.x - e.clientX, panStart.y - e.clientY); view.center = view.center.add(delta); panStart = new Point(e.clientX, e.clientY); }});
+
+  /* ---------- SELECT TOOL ---------- */
+  toolSelect.onMouseDown = function(event){
+    if(isSpaceDown) return;
+    const hit = project.hitTest(event.point, {segments:true, stroke:true, fill:true, tolerance:8});
+    dragItem = hit ? hit.item : null;
+    startPoint = event.point;
+    if(dragItem){
+      // select or add to selection with shift
+      if(!event.modifiers.shift) clearSelection();
+      selectItem(dragItem, event.modifiers.shift);
+    } else {
+      clearSelection();
+    }
+  };
+  toolSelect.onMouseDrag = function(event){
+    if(isSpaceDown) return;
+    if(dragItem){
+      dragItem.position = dragItem.position.add(event.delta);
+      view.update();
+    } else {
+      // rubber band select - not implemented visually for brevity
+    }
+  };
+  toolSelect.onMouseUp = function(event){
+    if(isSpaceDown) return;
+    if(!dragItem && startPoint && event.point.getDistance(startPoint) < 6){
+      // click empty space -> clear selection
+      clearSelection();
+    }
+    dragItem = null;
+    pushUndo();
+  };
+
+  /* ---------- PEN TOOL (freehand) ---------- */
+  toolPen.minDistance = 6;
+  toolPen.onMouseDown = function(event){
+    tempPath = new Path();
+    tempPath.strokeColor = state.strokeColor;
+    tempPath.strokeWidth = state.strokeWidth;
+    tempPath.add(event.point);
+    state.activeLayer.addChild(tempPath);
+  };
+  toolPen.onMouseDrag = function(event){
+    tempPath.add(event.point);
+    view.update();
+  };
+  toolPen.onMouseUp = function(event){
+    tempPath.simplify(8);
+    tempPath.closed = false;
+    tempPath.fillColor = null;
+    tempPath.opacity = state.opacity;
+    tempPath = null;
+    pushUndo();
+  };
+
+  /* ---------- RECT TOOL ---------- */
+  toolRect.onMouseDown = function(event){ startPoint = event.point; };
+  toolRect.onMouseDrag = function(event){
+    if(state.tempItem) state.tempItem.remove();
+    state.tempItem = createShape('rect', startPoint, event.point);
+    state.tempItem.selected = true;
+  };
+  toolRect.onMouseUp = function(event){
+    if(state.tempItem){ state.tempItem.selected=false; state.tempItem=null; pushUndo(); }
+  };
+
+  /* ---------- ELLIPSE TOOL ---------- */
+  toolEllipse.onMouseDown = function(event){ startPoint = event.point; };
+  toolEllipse.onMouseDrag = function(event){
+    if(state.tempItem) state.tempItem.remove();
+    state.tempItem = createShape('ellipse', startPoint, event.point);
+    state.tempItem.selected = true;
+  };
+  toolEllipse.onMouseUp = function(event){
+    if(state.tempItem){ state.tempItem.selected=false; state.tempItem=null; pushUndo(); }
+  };
+
+  /* ---------- LINE TOOL ---------- */
+  toolLine.onMouseDown = function(event){ startPoint = event.point; };
+  toolLine.onMouseDrag = function(event){
+    if(state.tempItem) state.tempItem.remove();
+    state.tempItem = createShape('line', startPoint, event.point);
+    state.tempItem.selected = true;
+  };
+  toolLine.onMouseUp = function(event){
+    if(state.tempItem){ state.tempItem.selected=false; state.tempItem=null; pushUndo(); }
+  };
+
+  /* ---------- TEXT TOOL ---------- */
+  toolText.onMouseDown = function(event){
+    const t = new PointText({point:event.point, content:'Text', fillColor: state.fillColor, fontSize: 20});
+    state.activeLayer.addChild(t);
+    selectItem(t);
+    pushUndo();
+  };
+
+  // Tool switching function
+  function setPaperTool(name){
+    toolSelect.deactivate(); toolPen.deactivate(); toolRect.deactivate(); toolEllipse.deactivate(); toolLine.deactivate(); toolText.deactivate();
+    if(name==='select') toolSelect.activate();
+    if(name==='pen') toolPen.activate();
+    if(name==='rect') toolRect.activate();
+    if(name==='ellipse') toolEllipse.activate();
+    if(name==='line') toolLine.activate();
+    if(name==='text') toolText.activate();
+  }
+  // activate default
+  setPaperTool('select');
+
+  // Listen for UI tool changes
+  document.addEventListener('click', (e)=>{
+    const t = e.target.closest('.tool-btn');
+    if(t){ const name = t.dataset.tool; setPaperTool(name); document.getElementById('currentTool').textContent = name; }
+  });
+
+  // Apply fill/stroke/opacity to selected items on change
+  function applyPropsToSelection(){
+    state.selectedItems.forEach(it=>{
+      if(it.fillColor !== undefined) it.fillColor = state.fillColor;
+      it.strokeColor = state.strokeColor;
+      it.strokeWidth = state.strokeWidth;
+      it.opacity = state.opacity;
+    });
+    view.update();
+    pushUndo();
+  }
+  fillColor.addEventListener('change', applyPropsToSelection);
+  strokeColor.addEventListener('change', applyPropsToSelection);
+  strokeWidth.addEventListener('change', applyPropsToSelection);
+  opacity.addEventListener('change', applyPropsToSelection);
+
+  // Boolean operations
+  async function booleanOp(op){
+    if(state.selectedItems.length < 2){ alert('Select 2+ vector shapes for boolean op'); return; }
+    // Convert selection to paper.Path if necessary
+    const items = state.selectedItems.map(i => i.clone());
+    const base = items.shift();
+    let result = base;
+    try{
+      items.forEach(it=>{
+        if(op==='unite') result = result.unite(it);
+        if(op==='subtract') result = result.subtract(it);
+        if(op==='intersect') result = result.intersect(it);
+      });
+      // Add to active layer
+      state.activeLayer.addChild(result);
+      // Remove originals
+      state.selectedItems.forEach(si => si.remove());
+      clearSelection();
+      selectItem(result);
+      pushUndo();
+    }catch(err){ alert('Boolean operation failed: '+err.message); }
+  }
+  document.getElementById('booleanUnion').addEventListener('click', ()=> booleanOp('unite'));
+  document.getElementById('booleanSubtract').addEventListener('click', ()=> booleanOp('subtract'));
+  document.getElementById('booleanIntersect').addEventListener('click', ()=> booleanOp('intersect'));
+
+  // Group/ungroup
+  document.getElementById('groupBtn').addEventListener('click', ()=>{
+    if(state.selectedItems.length<2) return;
+    const g = new Group(state.selectedItems);
+    state.activeLayer.addChild(g);
+    state.selectedItems.forEach(it=> it.selected=false);
+    state.selectedItems = [g];
+    g.selected = true;
+    pushUndo();
+    updateLayerList();
+  });
+  document.getElementById('ungroupBtn').addEventListener('click', ()=>{
+    const g = state.selectedItems[0];
+    if(g instanceof Group){
+      g.children.slice().forEach(c=> state.activeLayer.addChild(c));
+      g.remove();
+      state.selectedItems = [];
+      pushUndo();
+      updateLayerList();
+    }
+  });
+
+  // Z-order
+  document.getElementById('bringFront').addEventListener('click', ()=>{
+    state.selectedItems.forEach(it=> it.bringToFront());
+    pushUndo();
+  });
+  document.getElementById('sendBack').addEventListener('click', ()=>{
+    state.selectedItems.forEach(it=> it.sendToBack());
+    pushUndo();
+  });
+
+  // Update selected list on change (paper events)
+  project.activeLayer.on('children:change', ()=> updateLayerList());
+  project.on('change', ()=> { /* can be used to reflect realtime updates */ });
+
+  // Utility: escapeHtml
+  function escapeHtml(s){ return String(s||'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]); }
+
+  // Update UI defaults
+  updateLayerList();
+  updateUndoRedo();
+  pushUndo();
+
+  // Simple double-click editing: if double-click on path, enter segment-mode (rudimentary)
+  view.on('doubleClick', function(event){
+    const hit = project.hitTest(event.point, {segments:true, stroke:true, fill:true, tolerance:8});
+    if(hit && hit.item && hit.item.segments){
+      const path = hit.item;
+      // toggle show segments -> we'll allow dragging segments
+      path.selected = true;
+      // allow user to drag segments directly (paper does by default when selected)
+      pushUndo();
+    }
+  });
+
+  // Prevent accidental text selection while using canvas
+  document.body.addEventListener('mousedown', function(e){ if(e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') e.preventDefault(); }, true);
+
+  // Simple autosave to localStorage
+  function autosave(){
+    try{
+      const json = project.exportJSON({asString:true});
+      localStorage.setItem('vectorStudioAutosave', json);
+    }catch(e){}
+  }
+  setInterval(autosave, 5000);
+
+  // Load autosave if exists
+  const saved = localStorage.getItem('vectorStudioAutosave');
+  if(saved){
+    if(confirm('Restore previous session?')){
+      project.clear();
+      project.importJSON(saved);
+      updateLayerList();
+    }
+  }
+
+  // Keyboard shortcuts
+  window.addEventListener('keydown', (e)=>{
+    if((e.ctrlKey||e.metaKey) && e.key==='z'){ doUndo(); e.preventDefault(); }
+    if((e.ctrlKey||e.metaKey) && e.key==='y'){ doRedo(); e.preventDefault(); }
+    if((e.ctrlKey||e.metaKey) && e.key==='s'){ document.getElementById('exportSvg').click(); e.preventDefault(); }
+    if(e.key==='Delete' || e.key==='Backspace'){ state.selectedItems.forEach(it=>it.remove()); clearSelection(); pushUndo(); }
+  });
+
+  // Simple selection updating when clicking on objects (paper's default selection)
+  view.on('mousedown', function(event){
+    // if hit test item, select it
+    const hit = project.hitTest(event.point, { segments:true, stroke:true, fill:true, tolerance:8 });
+    if(hit && hit.item){
+      clearSelection();
+      selectItem(hit.item);
+    }
+    view.update();
+  });
+
+  // End window.onload
+};
+/* end of application */
+</script>
+</body>
+</html>
